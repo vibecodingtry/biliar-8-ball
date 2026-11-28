@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="dark" />
 <link rel="icon" href="data:," />
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <title>Game Biliar 8 Ball</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,7 +36,8 @@
   a.backlink{min-height:44px}
   .wrap{max-width:980px;margin:0 auto;padding:14px 14px 40px}
   /* Top bar */
-  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+  .top-actions{flex-wrap:wrap;justify-content:flex-end}
   .backlink{
     display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:var(--text);
     background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:999px;
@@ -186,6 +188,11 @@
       Semua Game
     </a>
     <div class="top-actions">
+      <button class="icon-btn" id="musicBtn" type="button" aria-label="Musik latar nyala atau mati">
+        <svg id="musicIconOn" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18V6l10-2v11.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.6" fill="currentColor"/><circle cx="16.5" cy="15.5" r="2.6" fill="currentColor"/></svg>
+        <svg id="musicIconOff" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="display:none"><path d="M9 18V6l10-2v11.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.6" fill="currentColor"/><circle cx="16.5" cy="15.5" r="2.6" fill="currentColor"/><path d="M3 3l18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span id="musicLabel">Musik</span>
+      </button>
       <button class="icon-btn" id="pauseBtn" type="button" aria-label="Jeda permainan">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
         Jeda
@@ -319,6 +326,87 @@ function sndClick(v){ beep(180 + Math.min(v||200,600), 0.06, 0.08, 'triangle'); 
 function sndPocket(){ beep(320,0.12,0.09,'sine'); setTimeout(function(){beep(210,0.14,0.07,'sine');},60); }
 function sndRail(){ beep(140,0.05,0.04,'triangle'); }
 
+/* ============ Background music: original jazzy lounge chiptune (WebAudio, no assets) ============ */
+var musCtx = null, musGain = null, musTimer = null, musNoiseBuf = null;
+var musPlaying = false, musMuted = false, musStep = 0, musNextTime = 0;
+var MUS_BPM = 72, MUS_BEATS = 16; // 4 bars x 4 beats, looped
+var MUS_CHORDS = [ // Dmaj7 - Bm7 - Em7 - A7 (original lounge progression)
+  { bass:[38,45], pad:[54,57,61] },
+  { bass:[35,42], pad:[50,54,57] },
+  { bass:[40,47], pad:[55,59,62] },
+  { bass:[33,40], pad:[49,52,55] }
+];
+var MUS_MELODY = [ // [midi note, start beat, length in beats] — original melody
+  [66,0,1.5],[69,1.5,0.5],[73,2,2],
+  [74,4,1],[71,5,1],[69,6,2],
+  [71,8,1.5],[67,9.5,0.5],[64,10,2],
+  [64,12,1],[61,13,1],[62,14,2]
+];
+function mtof(m){ return 440 * Math.pow(2, (m-69)/12); }
+function musNote(freq, t, dur, type, vol){
+  var o = musCtx.createOscillator(), g = musCtx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.04);
+  g.gain.setValueAtTime(vol, t + Math.max(0.05, dur - 0.1));
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(musGain);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function musBrush(t){
+  if(!musNoiseBuf){
+    var len = Math.floor(musCtx.sampleRate * 0.12);
+    musNoiseBuf = musCtx.createBuffer(1, len, musCtx.sampleRate);
+    var d = musNoiseBuf.getChannelData(0);
+    for(var i=0;i<len;i++) d[i] = (Math.random()*2-1) * (1 - i/len);
+  }
+  var src = musCtx.createBufferSource(); src.buffer = musNoiseBuf;
+  var f = musCtx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 6500;
+  var g = musCtx.createGain(); g.gain.value = 0.045;
+  src.connect(f); f.connect(g); g.connect(musGain);
+  src.start(t);
+}
+function musSchedule(){
+  if(!musPlaying || !musCtx) return;
+  var spb = 60 / MUS_BPM, stepDur = spb / 2;
+  while(musNextTime < musCtx.currentTime + 0.4){
+    var s = musStep % (MUS_BEATS * 2);
+    var beatPos = s / 2;
+    var bar = Math.floor(beatPos / 4), beatInBar = beatPos - bar * 4;
+    var t = musNextTime, ch = MUS_CHORDS[bar], i;
+    if(beatInBar === 0){
+      for(i=0;i<ch.pad.length;i++) musNote(mtof(ch.pad[i]), t, spb * 3.9, 'triangle', 0.026);
+      musNote(mtof(ch.bass[0]), t, spb * 1.9, 'sine', 0.13);
+    }
+    if(beatInBar === 2) musNote(mtof(ch.bass[1]), t, spb * 1.9, 'sine', 0.11);
+    if(beatInBar === 1 || beatInBar === 3) musBrush(t);
+    for(i=0;i<MUS_MELODY.length;i++){
+      if(MUS_MELODY[i][1] === beatPos) musNote(mtof(MUS_MELODY[i][0]), t, MUS_MELODY[i][2] * spb * 0.95, 'triangle', 0.095);
+    }
+    musStep++; musNextTime += stepDur;
+  }
+}
+function musicStart(){
+  if(gameOver) return;
+  try{
+    if(!musCtx){
+      musCtx = new (window.AudioContext || window.webkitAudioContext)();
+      var filt = musCtx.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 2400;
+      musGain = musCtx.createGain(); musGain.gain.value = musMuted ? 0 : 0.5;
+      musGain.connect(filt); filt.connect(musCtx.destination);
+    }
+    if(musCtx.state === 'suspended') musCtx.resume();
+    if(musPlaying) return;
+    musPlaying = true; musStep = 0; musNextTime = musCtx.currentTime + 0.08;
+    musTimer = setInterval(musSchedule, 90);
+  }catch(e){}
+}
+function musicStop(){
+  musPlaying = false;
+  if(musTimer){ clearInterval(musTimer); musTimer = null; }
+  if(musCtx && musCtx.state === 'running') musCtx.suspend();
+}
+
 /* ============ State ============ */
 var balls = [];
 var mode = 'ai'; // 'ai' | 'solo'
@@ -426,6 +514,7 @@ function rack(){
 function resetMatch(keepScore){
   if(!keepScore){ score = 0; shots = 0; fouls = 0; playerPocketedCount = 0; }
   rack();
+  musicStart();
 }
 
 /* ============ Physics ============ */
@@ -506,6 +595,7 @@ function shoot(angle, pow, byAI){
   else { /* AI shots don't inflate player shot count for score fairness, but count as shots in solo stats? keep player-only */ }
   if(current==='player'){ /* shots counted above */ }
   beep(90,0.07,0.1,'square');
+  musicStart();
   updateHUD();
 }
 function respotCue(){
@@ -545,6 +635,7 @@ function targetsFor(who){
 }
 function endGame(win, title, text){
   gameOver = true;
+  musicStop();
   if(win && current==='player' || win && mode==='solo'){ score += 500; }
   saveBest();
   updateHUD();
@@ -900,6 +991,10 @@ $('rackBtn').addEventListener('click', function(){ resetMatch(false); showToast(
 $('againBtn').addEventListener('click', function(){ $('overOverlay').classList.remove('show'); resetMatch(false); });
 function setPaused(v){
   paused=v;
+  if(musCtx && musPlaying){
+    if(paused) musCtx.suspend();
+    else if(!gameOver) musCtx.resume();
+  }
   $('pauseOverlay').classList.toggle('show', paused);
   $('pauseBtn').lastChild.textContent = paused ? ' Lanjut' : ' Jeda';
   updateHUD();
@@ -909,6 +1004,14 @@ $('resumeBtn').addEventListener('click', function(){ setPaused(false); });
 $('soundBtn').addEventListener('click', function(){
   soundOn=!soundOn; $('soundLabel').textContent = soundOn ? 'Suara' : 'Senyap';
   this.style.opacity = soundOn ? '1' : '0.6';
+});
+$('musicBtn').addEventListener('click', function(){
+  musMuted=!musMuted;
+  if(musGain && musCtx) musGain.gain.setTargetAtTime(musMuted ? 0 : 0.5, musCtx.currentTime, 0.05);
+  $('musicLabel').textContent = musMuted ? 'Musik Mati' : 'Musik';
+  $('musicIconOn').style.display = musMuted ? 'none' : '';
+  $('musicIconOff').style.display = musMuted ? '' : 'none';
+  this.style.opacity = musMuted ? '0.6' : '1';
 });
 function setMode(m){
   mode=m;
